@@ -1,0 +1,70 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Conversation {
+  id        String   @id @default(uuid())
+  title     String?
+  status    String   @default("active") // active | cancelled | completed
+  provider  String   // openai | anthropic | gemini
+  model     String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  messages      Message[]
+  inferenceLogs InferenceLog[]
+
+  @@index([status, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id              String   @id @default(uuid())
+  conversationId  String   @map("conversation_id")
+  role            String   // user | assistant | system
+  content         String
+  contentRedacted String?  @map("content_redacted")
+  sequenceNumber  Int      @map("sequence_number")
+  isCancelled     Boolean  @default(false) @map("is_cancelled")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  inferenceLog InferenceLog?
+
+  @@index([conversationId, sequenceNumber])
+  @@map("messages")
+}
+
+model InferenceLog {
+  id                 String    @id @default(uuid())
+  conversationId     String    @map("conversation_id")
+  messageId          String?   @unique @map("message_id")
+  provider           String
+  model              String
+  requestStatus      String    @map("request_status") // success | error | cancelled
+  errorMessage       String?   @map("error_message")
+  promptTokens       Int?      @map("prompt_tokens")
+  completionTokens   Int?      @map("completion_tokens")
+  totalTokens        Int?      @map("total_tokens")
+  latencyMs          Float?    @map("latency_ms")
+  timeToFirstTokenMs Float?    @map("time_to_first_token_ms")
+  tokensPerSecond    Float?    @map("tokens_per_second")
+  requestPreview     String?   @map("request_preview")
+  responsePreview    String?   @map("response_preview")
+  rawMetadata        Json?     @map("raw_metadata")
+  startedAt          DateTime  @map("started_at")
+  completedAt        DateTime? @map("completed_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId])
+  @@index([provider, startedAt])
+  @@index([requestStatus, startedAt])
+  @@map("inference_logs")
+}

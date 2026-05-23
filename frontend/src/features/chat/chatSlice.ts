@@ -6,6 +6,15 @@ export interface Message {
   role: 'user' | 'assistant' | 'system';
   content: string;
   isStreaming?: boolean;
+  inferenceLog?: {
+    latencyMs: number | null;
+    promptTokens: number | null;
+    completionTokens: number | null;
+    totalTokens: number | null;
+    tokensPerSecond: number | null;
+    requestStatus: string;
+    errorMessage: string | null;
+  } | null;
 }
 
 interface ChatState {

@@ -68,6 +68,18 @@ export class ConversationService {
             sequenceNumber: true,
             isCancelled: true,
             createdAt: true,
+            inferenceLog: {
+              select: {
+                id: true,
+                latencyMs: true,
+                promptTokens: true,
+                completionTokens: true,
+                totalTokens: true,
+                tokensPerSecond: true,
+                requestStatus: true,
+                errorMessage: true,
+              }
+            }
           },
         },
       },

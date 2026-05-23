@@ -9,8 +9,8 @@ import {
 
 export class OpenAIProvider implements BaseProvider {
   readonly name = 'openai';
-  readonly defaultModel = 'gpt-4.1-nano';
-  readonly availableModels = ['gpt-4.1-nano', 'gpt-4.1-mini', 'gpt-4.1', 'gpt-4o', 'gpt-4o-mini'];
+  readonly defaultModel = 'gpt-4o-mini';
+  readonly availableModels = ['gpt-4o-mini', 'gpt-4o', 'gpt-4-turbo'];
 
   private client: OpenAI;
   private lastUsage: ProviderUsage | null = null;

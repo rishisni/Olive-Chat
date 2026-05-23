@@ -85,8 +85,18 @@ export class ChatService {
       })),
     ];
 
-    // Create assistant message placeholder
+    // Create assistant message placeholder (exists before inference log is ingested)
     const assistantMessageId = uuidv4();
+  await this.prisma.message.create({
+      data: {
+        id: assistantMessageId,
+        conversationId,
+        role: 'assistant',
+        content: '',
+        contentRedacted: '',
+        sequenceNumber: nextSeq + 1,
+      },
+    });
 
     // Start streaming with SDK (captures all metadata automatically)
     const result = await this.olliveSdk.chatStream({

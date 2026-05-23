@@ -1,66 +1,80 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { MessageSquare, List, BarChart3, Leaf } from 'lucide-react';
+import { MessageSquare, Activity, BarChart3, Orbit, Server } from 'lucide-react';
+import { theme } from '../../theme/theme';
 
 const navItems = [
   { to: '/chat', icon: MessageSquare, label: 'Chat' },
-  { to: '/conversations', icon: List, label: 'Conversations' },
-  { to: '/dashboard', icon: BarChart3, label: 'Dashboard' },
-];
+  { to: '/conversations', icon: Activity, label: 'History' },
+  { to: '/dashboard', icon: BarChart3, label: 'Metrics' },
+] as const;
 
+/** Two-column grid: sidebar column stays put while only the main pane scrolls. */
 export default function Layout() {
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Sidebar */}
-      <aside className="w-64 flex-shrink-0 border-r flex flex-col"
-        style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-primary)' }}>
-        
-        {/* Logo */}
-        <div className="p-5 border-b flex items-center gap-3"
-          style={{ borderColor: 'var(--border-primary)' }}>
-          <div className="w-9 h-9 rounded-lg flex items-center justify-center"
-            style={{ background: 'linear-gradient(135deg, var(--olive-600), var(--olive-400))' }}>
-            <Leaf size={20} color="#fff" />
+    <div className={theme.shell.root}>
+      <aside className={theme.sidebar.aside} aria-label="Main navigation">
+        <div className={theme.sidebar.accentLine} />
+
+        <div className={theme.sidebar.middle}>
+          <div className={theme.sidebar.brand}>
+            <div className={theme.sidebar.logoWrap}>
+              <div className="absolute inset-0 bg-gradient-to-br from-accent-400 to-fuchsia-600 opacity-0 transition-opacity duration-700 group-hover:opacity-100" />
+              <div className={theme.sidebar.logoInner}>
+                <Orbit className="size-5 text-accent-400 animate-spin-slow" />
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className={theme.sidebar.brandTitle}>Ollive</h1>
+                <span className={theme.sidebar.brandBadge}>v1.0</span>
+              </div>
+              <p className={theme.sidebar.brandSubtitle}>LLM observability</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-bold gradient-text">Ollive</h1>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>LLM Observability</p>
-          </div>
+
+          <nav className={theme.sidebar.nav}>
+            <p className={theme.sidebar.navLabel}>Menu</p>
+            {navItems.map(({ to, icon: Icon, label }) => (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive }) => (isActive ? theme.nav.active : theme.nav.inactive)}
+              >
+                {({ isActive }) => (
+                  <>
+                    <span className={theme.nav.iconRow}>
+                      <Icon className="size-4 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {isActive && <span className={theme.nav.activeDot} />}
+                  </>
+                )}
+              </NavLink>
+            ))}
+          </nav>
         </div>
 
-        {/* Navigation */}
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems.map(({ to, icon: Icon, label }) => (
-            <NavLink
-              key={to}
-              to={to}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                  isActive ? 'shadow-sm' : 'hover:opacity-90'
-                }`
-              }
-              style={({ isActive }) => ({
-                background: isActive ? 'var(--bg-hover)' : 'transparent',
-                color: isActive ? 'var(--accent)' : 'var(--text-secondary)',
-                borderLeft: isActive ? '3px solid var(--accent)' : '3px solid transparent',
-              })}
-            >
-              <Icon size={18} />
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-
-        {/* Footer */}
-        <div className="p-4 border-t text-xs" style={{ borderColor: 'var(--border-primary)', color: 'var(--text-muted)' }}>
-          <p>Built for Ollive AI</p>
-          <p className="mt-1 opacity-60">v1.0.0</p>
+        <div className={theme.sidebar.footer}>
+          <div className={theme.sidebar.statusCard}>
+            <span className="flex min-w-0 items-center gap-2 text-[11px] font-semibold text-slate-300">
+              <span className="relative flex size-2 shrink-0">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+              </span>
+              <Server className="size-3 shrink-0 text-slate-500" />
+              <span className="truncate">API</span>
+            </span>
+            <span className={theme.sidebar.statusOnline}>Online</span>
+          </div>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-auto" style={{ background: 'var(--bg-primary)' }}>
-        <Outlet />
-      </main>
+      <div className={theme.shell.mainColumn}>
+        <div className={theme.shell.mainGlow} />
+        <main className={theme.main}>
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

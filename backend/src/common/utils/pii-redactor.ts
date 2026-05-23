@@ -1,6 +1,6 @@
 /**
- * PII Redactor — Regex-based redaction of common PII patterns
- * Applied to request/response previews before storage
+ * PII Redactor — Regex-based redaction of common PII patterns.
+ * Applied to message content_redacted and inference log previews before storage.
  */
 
 interface RedactionRule {
@@ -9,6 +9,7 @@ interface RedactionRule {
   replacement: string;
 }
 
+/** Order matters: more specific patterns before general ones. */
 const REDACTION_RULES: RedactionRule[] = [
   {
     name: 'email',
@@ -16,8 +17,15 @@ const REDACTION_RULES: RedactionRule[] = [
     replacement: '[EMAIL_REDACTED]',
   },
   {
+    name: 'phone_us_e164_short',
+    /** +1-555-0199 (country + 3 + 4 digits) */
+    pattern: /\+1[-.\s]?\d{3}[-.\s]?\d{4}\b/g,
+    replacement: '[PHONE_REDACTED]',
+  },
+  {
     name: 'phone_us',
-    pattern: /(\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g,
+    /** (555) 555-0199, 555-555-0199, +1 (555) 555-0199 */
+    pattern: /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g,
     replacement: '[PHONE_REDACTED]',
   },
   {
@@ -49,9 +57,6 @@ export class PIIRedactor {
     this.rules = customRules || REDACTION_RULES;
   }
 
-  /**
-   * Redact PII from text
-   */
   redact(text: string): string {
     let redacted = text;
     for (const rule of this.rules) {
@@ -60,16 +65,13 @@ export class PIIRedactor {
     return redacted;
   }
 
-  /**
-   * Check if text contains PII
-   */
   containsPII(text: string): boolean {
-    return this.rules.some((rule) => rule.pattern.test(text));
+    return this.rules.some((rule) => {
+      rule.pattern.lastIndex = 0;
+      return rule.pattern.test(text);
+    });
   }
 
-  /**
-   * Get a preview of text (first N chars, PII-redacted)
-   */
   redactedPreview(text: string, maxLength = 200): string {
     const redacted = this.redact(text);
     return redacted.length > maxLength
@@ -78,5 +80,4 @@ export class PIIRedactor {
   }
 }
 
-// Singleton instance
 export const piiRedactor = new PIIRedactor();

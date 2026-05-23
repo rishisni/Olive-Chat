@@ -31,6 +31,16 @@ interface ConversationDetail {
     sequenceNumber: number;
     isCancelled: boolean;
     createdAt: string;
+    inferenceLog?: {
+      id: string;
+      latencyMs: number | null;
+      promptTokens: number | null;
+      completionTokens: number | null;
+      totalTokens: number | null;
+      tokensPerSecond: number | null;
+      requestStatus: string;
+      errorMessage: string | null;
+    } | null;
   }>;
   createdAt: string;
   updatedAt: string;

@@ -43,7 +43,14 @@ export class ChatService {
         throw new Error('Conversation not found');
       }
       if (conversation.status === 'cancelled') {
-        throw new Error('Conversation has been cancelled');
+        throw new Error('Conversation has been cancelled. Resume it from History first.');
+      }
+
+      if (conversation.status === 'completed') {
+        await this.prisma.conversation.update({
+          where: { id: conversationId },
+          data: { status: 'active' },
+        });
       }
     }
 
@@ -68,7 +75,7 @@ export class ChatService {
 
     // Build context window (last N messages)
     const contextMessages = await this.prisma.message.findMany({
-      where: { conversationId, isCancelled: false },
+      where: { conversationId, isCancelled: false, content: { not: '' } },
       orderBy: { sequenceNumber: 'asc' },
       take: CONTEXT_WINDOW_SIZE,
       select: { role: true, content: true },
@@ -87,7 +94,7 @@ export class ChatService {
 
     // Create assistant message placeholder (exists before inference log is ingested)
     const assistantMessageId = uuidv4();
-  await this.prisma.message.create({
+    await this.prisma.message.create({
       data: {
         id: assistantMessageId,
         conversationId,
@@ -119,31 +126,30 @@ export class ChatService {
   }
 
   /**
-   * Save the completed assistant message
+   * Update the assistant placeholder after streaming completes, errors, or is cancelled.
    */
   async saveAssistantMessage(
     conversationId: string,
     messageId: string,
     content: string,
-    sequenceNumber: number,
-    isCancelled = false
+    _sequenceNumber: number,
+    isCancelled = false,
   ): Promise<void> {
-    await this.prisma.message.create({
+    await this.prisma.message.update({
+      where: { id: messageId },
       data: {
-        id: messageId,
-        conversationId,
-        role: 'assistant',
         content,
         contentRedacted: this.piiRedactor.redact(content),
-        sequenceNumber,
         isCancelled,
       },
     });
 
-    // Update conversation timestamp
     await this.prisma.conversation.update({
       where: { id: conversationId },
-      data: { updatedAt: new Date() },
+      data: {
+        updatedAt: new Date(),
+        ...(!isCancelled && content.length > 0 ? { status: 'completed' } : { status: 'active' }),
+      },
     });
   }
 

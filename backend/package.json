@@ -10,12 +10,14 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "test": "vitest run",
+    "test:pii": "vitest run src/common/utils/pii-redactor.test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.97.0",
     "@google/generative-ai": "^0.21.0",
     "@prisma/client": "^6.2.0",
-    "@anthropic-ai/sdk": "^0.97.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -31,6 +33,7 @@
     "@types/uuid": "^10.0.0",
     "prisma": "^6.2.0",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4"
   }
 }

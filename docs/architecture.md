@@ -1,95 +1,115 @@
 # Architecture Notes — Ollive
 
-## Ingestion Flow
+This document describes the **running system** in this repository. File paths refer to `backend/src/` unless noted.
+
+---
+
+## Ingestion flow
 
 ```
-SDK (in-process) → Redis Stream → Ingestion Worker → PostgreSQL
+OlliveClient (SDK)  →  Redis Stream "ollive:inference_logs"  →  IngestionWorker  →  IngestionService  →  PostgreSQL
 ```
 
-1. **SDK wraps every LLM call** — The `OlliveClient` is a transparent wrapper. When a chat stream completes (or errors), it constructs an `InferenceLogPayload` with all captured metadata.
+1. **Producer** — `sdk/ollive-client.ts` wraps `provider.streamChat()`. In a `finally` block it builds `InferenceLogPayload` and calls `sdk/logger/redis-logger.ts` (`XADD`, non-awaited).
 
-2. **Redis Stream emit (non-blocking)** — The SDK calls `XADD` to push the log event into the `ollive:inference_logs` stream. This takes <1ms and never blocks the response to the user. If Redis is down, the error is logged but chat continues unaffected.
+2. **Transport** — Stream key: `ollive:inference_logs`. Consumer group: `ollive-ingestion` (created on worker start in `features/ingestion/ingestion.worker.ts`).
 
-3. **Consumer Group processing** — The `IngestionWorker` uses Redis consumer groups (`XREADGROUP`) for reliable processing. Messages are only removed from the stream after explicit `XACK`. If the worker crashes, unacknowledged messages are automatically retried on restart.
+3. **Consumer** — `IngestionWorker` reads with `XREADGROUP`, validates via `InferenceLogDTO` (Zod in `sdk/dto/inference-log.dto.ts`), calls `IngestionService.processLog()`.
 
-4. **Validation + PII Redaction** — Each consumed event is validated against the Zod `InferenceLogDTO` schema. Request/response previews are run through the regex-based PII redactor before storage.
+4. **Persistence** — Upsert on `inference_logs.id`. `requestPreview` and `responsePreview` are passed through `PIIRedactor` before insert. `messageId` is kept only if a row exists in `messages` (placeholder created in `ChatService.sendMessage` before streaming).
 
-5. **Idempotent PostgreSQL upsert** — Uses `upsert` with the log's UUID to prevent duplicate writes on retry.
+5. **Fallback** — `POST /api/ingest/logs` (`features/ingestion/ingestion.routes.ts`) calls the same `processLog()` if Redis publish fails.
 
-## Logging Strategy
+---
 
-We log **every inference call** regardless of outcome:
+## Logging strategy
 
-| Status | What's logged |
-|--------|---------------|
-| `success` | Full metadata: latency, tokens, TTFT, tokens/sec, previews |
-| `error` | Error message, partial metadata (latency up to failure point) |
-| `cancelled` | Partial content, cancellation metadata |
+Every assistant inference produces one log row:
 
-**Two-tier storage:**
-- `messages` table: Raw content + PII-redacted copy → for chat functionality
-- `inference_logs` table: Observability data → for dashboards and analysis
+| `requestStatus` | When |
+|-----------------|------|
+| `success` | Stream finished normally |
+| `cancelled` | User clicked Stop or client disconnected (`abort()`) |
+| `error` | Provider threw (e.g. invalid API key) |
 
-This separation means chat queries are fast (simple table), and analytics queries can be optimized independently (different indexes, potential future partitioning).
+**Two storage layers**
 
-## Scaling Considerations
+| Store | Contents |
+|-------|----------|
+| `messages` | Full `content` for chat + `content_redacted` for compliance views |
+| `inference_logs` | Latency, tokens, status, redacted previews, `rawMetadata` JSON |
 
-### Current Design (Single Instance)
-- Backend runs chat API + ingestion worker in the same process
-- PostgreSQL handles both OLTP (chat) and OLAP (dashboards)
-- Redis Streams provides async decoupling
+User messages do not get an `inference_logs` row; only assistant generations do.
 
-### Scaling Path
+---
 
-1. **Horizontal backend scaling**: Backend is stateless. Run N replicas behind a load balancer. Each connects to the same Redis + PostgreSQL.
+## Chat request path
 
-2. **Ingestion worker scaling**: Redis consumer groups automatically distribute messages across multiple consumers. Add more workers by starting additional instances with unique `CONSUMER_NAME`.
+1. `POST /api/chat/message` → `ChatController.sendMessage`
+2. `ChatService.sendMessage`: create/find conversation, save user message, load last 20 messages, **create empty assistant placeholder**, call `OlliveClient.chatStream`
+3. Controller streams SSE tokens; on end calls `saveAssistantMessage` (update placeholder, set conversation `completed` unless cancelled)
+4. SDK `finally` emits Redis event (parallel to DB update)
 
-3. **Database scaling**:
-   - Read replicas for dashboard queries
-   - Partition `inference_logs` by `started_at` for time-range queries
-   - Eventually move analytics to ClickHouse or TimescaleDB
+---
 
-4. **Event bus scaling**: Redis Streams → Kafka migration is clean since the producer/consumer interface is similar. Kafka adds partitioning, compaction, and multi-datacenter replication.
+## Frontend conversation lifecycle
 
-5. **Provider scaling**: Add circuit breakers with exponential backoff per provider. Implement request queuing to respect rate limits.
+| Action | API | Effect |
+|--------|-----|--------|
+| Stop (chat) | Abort fetch | Partial assistant text; log `cancelled`; conversation stays `active` |
+| Cancel (history) | `POST .../cancel` | `conversations.status = cancelled` |
+| Resume (history) | `POST .../resume` then load into Redux | `status = active`; navigate to `/chat` |
+| Open (active/completed) | Load messages only | Continue chatting; completed → `active` on next send |
 
-## Failure Handling
+---
 
-| Failure Scenario | Behavior |
-|-----------------|----------|
-| **LLM provider down** | SDK catches exception, logs `status: 'error'`, returns error to user. Other providers still work. |
-| **Redis down** | SDK's `emit()` catches the error silently. Chat continues normally. Logs are lost (acceptable tradeoff). Fallback: POST to `/api/ingest/logs` REST endpoint. |
-| **Ingestion worker crash** | Unacknowledged messages stay in Redis Stream. Auto-retried when worker restarts. No data loss. |
-| **PostgreSQL write failure** | Ingestion worker logs the error, does NOT acknowledge the Redis message. Message retried on next loop iteration. |
-| **Frontend loses SSE connection** | Browser detects disconnect. User can resume conversation from the conversations list — all messages are persisted in DB. |
-| **Malformed log payload** | Zod validation rejects it. Message is acknowledged (to prevent infinite retry) but logged as a warning. |
+## Scaling considerations
 
-## Event-Based Architecture
+**Current**: Single Node process runs HTTP API + ingestion worker. Stateless API can be replicated behind a load balancer; all instances share Postgres and Redis.
 
-The system follows a **producer-consumer event pattern**:
+**Ingestion**: Add workers with different `CONSUMER_NAME` values; Redis consumer groups balance partitions.
 
-```
-Producer (SDK) → Event Bus (Redis Streams) → Consumer (Ingestion Worker) → Store (PostgreSQL)
-```
+**Database**: Read replicas for dashboard queries; time-partition `inference_logs` by `started_at` at high volume.
 
-Benefits:
-- **Decoupled**: SDK and ingestion evolve independently
-- **Non-blocking**: Chat response isn't delayed by log writing
-- **Durable**: Redis Streams persist messages until acknowledged
-- **Scalable**: Consumer groups enable parallel processing
-- **Resilient**: Failed messages auto-retry on worker restart
+**Event bus**: Replace Redis Streams with Kafka using the same payload shape if cross-region or very high throughput is required.
 
-## PII Redaction
+---
 
-Applied at two points:
-1. **Message storage** — `content_redacted` column on every message
-2. **Inference log previews** — `requestPreview` and `responsePreview` fields
+## Failure handling
 
-Patterns detected: emails, US/international phone numbers, SSNs, credit card numbers, IPv4 addresses.
+| Scenario | Behavior |
+|----------|----------|
+| Invalid/missing provider API key | Provider throws; SSE `error` event; SDK logs `requestStatus: error` with `errorMessage` |
+| Redis unavailable | `RedisLogger.emit` logs warning; chat continues; logs lost unless client uses REST ingest |
+| Worker crash | Unacked Redis messages reprocessed after restart |
+| Postgres write failure | Worker does not ACK; message retried |
+| Malformed ingest payload | Zod reject; logged; ACK to avoid poison-loop (see worker) |
+| Cancelled conversation | `ChatService` rejects new messages until resume |
 
-Regex-based approach chosen for:
-- Zero additional dependencies
-- Sub-millisecond processing time
-- 90%+ coverage of common PII patterns
-- Easy to extend with new patterns
+---
+
+## PII redaction
+
+- **Code**: `common/utils/pii-redactor.ts`
+- **Tests**: `common/utils/pii-redactor.test.ts` (includes assignment starter prompt with `+1-555-0199`)
+- **UI**: History inspector → **PII Redacted** tab reads `contentRedacted`, `requestPreview`, `responsePreview` from `GET /api/conversations/:id`
+
+Raw content in API JSON is intentional for operator debugging; redacted fields are the compliance-facing view.
+
+---
+
+## Event-based architecture
+
+Producer (SDK) and consumer (worker) are decoupled:
+
+- Chat latency is not blocked by Postgres writes for logs
+- Worker can be scaled or restarted independently
+- Stream retention + consumer groups provide at-least-once delivery
+
+---
+
+## Not in this repo
+
+- Kubernetes / Helm manifests
+- Authentication
+- DeepSeek / Grok providers (extensible via `ProviderFactory`)

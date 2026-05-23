@@ -65,6 +65,7 @@ export class ConversationService {
             id: true,
             role: true,
             content: true,
+            contentRedacted: true,
             sequenceNumber: true,
             isCancelled: true,
             createdAt: true,
@@ -76,10 +77,15 @@ export class ConversationService {
                 completionTokens: true,
                 totalTokens: true,
                 tokensPerSecond: true,
+                timeToFirstTokenMs: true,
                 requestStatus: true,
                 errorMessage: true,
-              }
-            }
+                requestPreview: true,
+                responsePreview: true,
+                startedAt: true,
+                completedAt: true,
+              },
+            },
           },
         },
       },
@@ -96,8 +102,20 @@ export class ConversationService {
       provider: conversation.provider,
       model: conversation.model,
       messages: conversation.messages.map((m) => ({
-        ...m,
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        contentRedacted: m.contentRedacted,
+        sequenceNumber: m.sequenceNumber,
+        isCancelled: m.isCancelled,
         createdAt: m.createdAt.toISOString(),
+        inferenceLog: m.inferenceLog
+          ? {
+              ...m.inferenceLog,
+              startedAt: m.inferenceLog.startedAt.toISOString(),
+              completedAt: m.inferenceLog.completedAt?.toISOString() ?? null,
+            }
+          : null,
       })),
       createdAt: conversation.createdAt.toISOString(),
       updatedAt: conversation.updatedAt.toISOString(),

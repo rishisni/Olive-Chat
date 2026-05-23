@@ -22,13 +22,16 @@ export class IngestionService {
     const redactedLog = this.redactPayload(payload);
 
     // 3. Store in database
-    let messageId = redactedLog.messageId || null;
+    // Retry briefly if assistant message row is not yet visible (race with stream save)
+    let messageId: string | undefined = redactedLog.messageId || undefined;
     if (messageId) {
-      const msgExists = await this.prisma.message.findUnique({
-        where: { id: messageId },
-      });
-      if (!msgExists) {
-        messageId = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const msgExists = await this.prisma.message.findUnique({
+          where: { id: messageId },
+        });
+        if (msgExists) break;
+        if (attempt === 4) messageId = undefined;
+        else await new Promise((r) => setTimeout(r, 200));
       }
     }
 

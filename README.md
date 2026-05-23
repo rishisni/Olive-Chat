@@ -1,197 +1,190 @@
-# 🫒 Ollive — LLM Inference Logging & Ingestion System
+# Ollive — LLM Inference Logging & Ingestion
 
-A full-stack observability platform for LLM applications. Captures inference metadata (latency, tokens, errors) via a lightweight SDK, ingests logs through an event-driven pipeline, and visualizes everything in real-time dashboards.
-
-![Architecture](docs/architecture-diagram.png)
+Full-stack observability for LLM chat apps: a React chat UI, an Express backend, an in-process **Ollive SDK** that wraps provider calls, Redis Streams ingestion, and PostgreSQL storage with dashboards.
 
 ---
 
-## 🚀 Quick Start (Docker Compose)
+## Quick start (Docker Compose)
 
 ```bash
-# 1. Clone the repo
-git clone https://github.com/your-username/ollive.git
-cd ollive
-
-# 2. Set up environment
+git clone <your-repo-url>
+cd Olive
 cp .env.example .env
-# Edit .env and add at least GEMINI_API_KEY
+# Add at least one key, e.g. OPENAI_API_KEY=sk-...
 
-# 3. Start everything
 docker compose up --build
-
-# 4. Open the app
-# Frontend: http://localhost:5173
-# Backend:  http://localhost:4000
-# API Docs: http://localhost:4000/api/health
 ```
+
+| Service    | URL |
+|-----------|-----|
+| Frontend  | http://localhost:5173 |
+| Backend   | http://localhost:4000 |
+| Health    | http://localhost:4000/api/health |
+
+Docker sets `DATABASE_URL=postgresql://ollive:ollive_secret@postgres:5432/ollive_db` and `REDIS_URL=redis://redis:6379` for the backend container.
+
+### Local dev (without Docker)
+
+```bash
+# Terminal 1 — Postgres + Redis (or use Docker for only those services)
+# Terminal 2
+cd backend && npm install && npm run prisma:deploy && npm run dev
+
+# Terminal 3
+cd frontend && npm install && npm run dev
+```
+
+Root `.env.example` documents all variables. Frontend uses `VITE_API_URL=http://localhost:4000/api`.
 
 ---
 
-## 📐 Architecture Overview
+## What is implemented
 
-```
-┌──────────────┐     SSE Stream     ┌──────────────────────┐
-│   React UI   │ ◄────────────────► │   Express Backend    │
-│  (Vite)      │                    │                      │
-│  - Chat      │                    │  ┌────────────────┐  │
-│  - Convos    │    REST API        │  │  Ollive SDK     │  │
-│  - Dashboard │ ◄────────────────► │  │  (wraps LLM)   │  │
-└──────────────┘                    │  └───────┬────────┘  │
-                                    │          │ emit      │
-                                    │  ┌───────▼────────┐  │
-                                    │  │ Redis Stream    │  │
-                                    │  └───────┬────────┘  │
-                                    │          │ consume   │
-                                    │  ┌───────▼────────┐  │
-                                    │  │ Ingestion      │  │
-                                    │  │ Worker         │  │
-                                    │  └───────┬────────┘  │
-                                    │          │ write     │
-                                    │  ┌───────▼────────┐  │
-                                    │  │ PostgreSQL     │  │
-                                    │  └────────────────┘  │
-                                    └──────────────────────┘
-```
+### 1. Chatbot (`frontend/src/features/chat`, `backend/src/features/chat`)
 
-### Data Flow
+- **Providers**: Gemini, OpenAI, Anthropic (`backend/src/sdk/providers/`). Enabled when the matching API key exists in `.env`.
+- **Models**: Listed in `GET /api/config/providers` (e.g. `gpt-4.1-nano`, `gemini-2.0-flash`, `claude-sonnet-4-20250514`).
+- **Multi-turn**: Last 20 non-empty messages per conversation (`CONTEXT_WINDOW_SIZE` in `chat.service.ts`).
+- **Streaming**: SSE from `POST /api/chat/message`; UI shows live tokens and tok/s.
+- **Stop**: AbortController on the client; server marks the assistant row `is_cancelled` and SDK logs `requestStatus: cancelled`.
 
-1. **User sends message** → React frontend via SSE
-2. **Ollive SDK wraps the LLM call** → Captures start time, streams tokens, records latency/tokens on completion
-3. **SDK emits InferenceLog** → Redis Stream (non-blocking, <1ms)
-4. **Ingestion Worker consumes** → Validates with Zod, applies PII redaction, inserts into PostgreSQL
-5. **Dashboard queries PostgreSQL** → Aggregates latency, throughput, errors
+### 2. Ollive SDK (`backend/src/sdk/`)
 
----
+`OlliveClient.chatStream()` wraps every provider stream and emits an `InferenceLogPayload` when the stream ends (success, error, or cancel):
 
-## 🏗️ Tech Stack
+| Field | Source |
+|-------|--------|
+| `provider`, `model` | Request + provider default |
+| `conversationId`, `messageId` | Chat service (placeholder message created before stream) |
+| `latencyMs`, `timeToFirstTokenMs`, `tokensPerSecond` | Measured in wrapper |
+| `promptTokens`, `completionTokens`, `totalTokens` | Provider usage when available |
+| `requestStatus` | `success` \| `error` \| `cancelled` |
+| `requestPreview`, `responsePreview` | First 200 chars of last user message / completion |
+| `startedAt`, `completedAt` | ISO timestamps |
 
-| Layer | Technology |
-|-------|-----------|
-| Frontend | React 18 + Vite + Tailwind CSS + Redux Toolkit |
-| Backend | Node.js + Express + TypeScript |
-| Validation | Zod DTOs |
-| ORM | Prisma |
-| Database | PostgreSQL 16 |
-| Event Bus | Redis 7 Streams |
-| LLM Providers | Gemini, OpenAI, Anthropic |
-| Containerization | Docker Compose |
+Logs are sent with `RedisLogger.emit()` → Redis Stream `ollive:inference_logs` (non-blocking). Fallback: `POST /api/ingest/logs`.
 
----
+### 3. Ingestion (`backend/src/features/ingestion/`)
 
-## 📁 Project Structure
+- **Worker**: `IngestionWorker` uses consumer group `ollive-ingestion` on `ollive:inference_logs`.
+- **Service**: Zod validation (`InferenceLogDTO`), PII redaction on previews, upsert into `inference_logs`.
+- **Linking**: `messageId` is attached when the assistant placeholder row exists (created before streaming starts).
 
-```
-├── backend/
-│   └── src/
-│       ├── config/          # Env vars, validated with Zod
-│       ├── common/          # Shared utils, middleware, DB client
-│       ├── sdk/             # Ollive SDK (providers, logger, DTOs)
-│       │   ├── providers/   # Gemini, OpenAI, Anthropic adapters
-│       │   └── logger/      # Redis Stream logger
-│       └── features/        # Feature-based modules
-│           ├── chat/        # Chat endpoints + service
-│           ├── conversation/# CRUD for conversations
-│           ├── ingestion/   # Redis consumer + service
-│           └── dashboard/   # Analytics API
-├── frontend/
-│   └── src/
-│       ├── store/           # Redux + RTK Query
-│       ├── common/          # Layout, shared components
-│       └── features/        # Feature-based modules
-│           ├── chat/        # Chat UI + state
-│           ├── conversation/# Conversation list
-│           └── dashboard/   # Charts + stats
-└── docker-compose.yml
-```
-
----
-
-## 🗄️ Database Schema
-
-### Tables
+### 4. Database (Prisma — `backend/prisma/schema.prisma`)
 
 | Table | Purpose |
 |-------|---------|
-| `conversations` | Chat sessions with status, provider, model |
-| `messages` | Individual messages with PII-redacted copies |
-| `inference_logs` | Full inference metadata (latency, tokens, errors) |
+| `conversations` | Session: `status` (`active` \| `cancelled` \| `completed`), `provider`, `model` |
+| `messages` | `content` (raw for chat) + `content_redacted` (PII-stripped) |
+| `inference_logs` | Observability row per assistant inference |
 
-### Key Design Decisions
+**Status flow**
 
-- **Separate `inference_logs` from `messages`** — Different query patterns (OLTP vs OLAP)
-- **`content_redacted` column** — PII redaction without losing raw data for debugging
-- **`rawMetadata` JSONB** — Provider-specific extras without schema bloat
-- **UUIDs** — Distributed-friendly, no sequential ID leaking
-- **Indexes** on (conversationId, sequenceNumber), (provider, startedAt), (requestStatus, startedAt)
+- New chat → `active`
+- Successful reply → `completed` (next user message sets back to `active`)
+- History **Cancel** → `cancelled` (blocks chat until **Resume**)
+- Stream **Stop** → message `is_cancelled`; conversation stays `active`
 
----
+### 5. Frontend features
 
-## ⚖️ Tradeoffs
-
-| Decision | Why | Tradeoff |
-|----------|-----|----------|
-| Redis Streams over Kafka | Right-sized for this scale; simpler ops | Less scalable at extreme volume |
-| PostgreSQL over ClickHouse | Single DB for chat + analytics; JSONB flexibility | Slower for massive OLAP workloads |
-| Regex PII over ML-based (Presidio) | Zero deps, fast, covers 90%+ | Less accurate for edge cases |
-| SSE over WebSocket | Matches LLM streaming pattern; simpler | Unidirectional only |
-| Prisma over raw SQL | Type safety, migrations, DX | Slight query overhead |
-| Constructor DI over framework | Explicit wiring, easy to test | Manual, no auto-discovery |
+| Route | Feature |
+|-------|---------|
+| `/chat` | Chat, model selector, New Chat, Stop streaming |
+| `/conversations` | List/filter, inspect messages, **PII Redacted** tab, cancel/resume/open in chat |
+| `/dashboard` | Stats, latency, throughput, errors charts |
 
 ---
 
-## 🔮 What I'd Improve With More Time
+## API reference
 
-1. **Kubernetes Helm chart** — For production-grade deployment
-2. **WebSocket** for real-time dashboard push updates
-3. **JWT authentication** with user management
-4. **Rate limiting** per provider with circuit breaker pattern
-5. **OpenTelemetry** distributed tracing across the pipeline
-6. **Batch ingestion** — flush every N events or T seconds for throughput
-7. **Comprehensive test suite** — Unit, integration, and E2E tests
-8. **Log retention policies** — Auto-archive/purge old inference logs
-9. **ML-based PII detection** (Microsoft Presidio) for higher accuracy
-10. **Provider response caching** for identical prompts
-
----
-
-## 🧩 API Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/chat/message` | Send message, get SSE stream |
-| GET | `/api/conversations` | List conversations (filterable) |
-| GET | `/api/conversations/:id` | Get conversation with messages |
-| PATCH | `/api/conversations/:id` | Update conversation |
-| POST | `/api/conversations/:id/cancel` | Cancel a conversation |
-| POST | `/api/conversations/:id/resume` | Resume a conversation |
-| DELETE | `/api/conversations/:id` | Delete a conversation |
-| POST | `/api/ingest/logs` | Fallback REST ingestion |
-| GET | `/api/dashboard/stats` | Overall stats |
-| GET | `/api/dashboard/latency` | Latency timeseries |
-| GET | `/api/dashboard/throughput` | Throughput timeseries |
-| GET | `/api/dashboard/errors` | Error breakdown |
-| GET | `/api/config/providers` | Available providers |
-| GET | `/api/health` | Health check |
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/chat/message` | SSE stream; body: `{ message, provider, model?, conversationId? }` |
+| GET | `/api/conversations` | List; query: `status`, `page`, `limit` |
+| GET | `/api/conversations/:id` | Detail with `contentRedacted` + inference previews |
+| POST | `/api/conversations/:id/cancel` | Set status `cancelled` |
+| POST | `/api/conversations/:id/resume` | Set status `active` |
+| DELETE | `/api/conversations/:id` | Delete conversation |
+| POST | `/api/ingest/logs` | Direct ingestion (Redis fallback) |
+| GET | `/api/dashboard/stats` | Aggregate counts |
+| GET | `/api/dashboard/latency` | Latency series; query: `hours`, `provider?` |
+| GET | `/api/dashboard/throughput` | Token throughput series |
+| GET | `/api/dashboard/errors` | Errors by provider/status |
+| GET | `/api/config/providers` | Available providers + model lists |
+| GET | `/api/health` | `{ status: "ok" }` |
 
 ---
 
-## 🔐 Multi-Provider Support
+## PII redaction
 
-All three providers (Gemini, OpenAI, Anthropic) are implemented. The system uses a **toggle pattern**:
+Implemented in `backend/src/common/utils/pii-redactor.ts`:
 
-- Set API keys in `.env` → Provider becomes available in the UI
-- No key → Provider is greyed out with "No API key" tooltip
-- Code always exists for all providers — it's a runtime check
+- **When**: On every message save (`content_redacted`) and on inference `requestPreview` / `responsePreview` at ingestion.
+- **Patterns**: Email, US phones (including `+1-555-0199`), international `+…`, SSN, credit card, IPv4.
+- **UI**: History → **PII Redacted** tab shows `contentRedacted` and previews; **Messages** shows raw content for chat debugging.
 
-```env
-GEMINI_API_KEY=your-key      # ✅ Available
-# OPENAI_API_KEY=             # ❌ Greyed out
-# ANTHROPIC_API_KEY=          # ❌ Greyed out
+Run tests: `cd backend && npm test`
+
+---
+
+## Architecture (runtime)
+
+```
+Browser (React)
+  │  SSE POST /api/chat/message
+  ▼
+Express ChatController → ChatService → OlliveClient.chatStream()
+  │                                      │
+  │                                      ├─► Gemini / OpenAI / Anthropic APIs
+  │                                      └─► RedisLogger → XADD ollive:inference_logs
+  ▼
+PostgreSQL (messages, conversations)          IngestionWorker → IngestionService → inference_logs
 ```
 
+See [docs/architecture.md](docs/architecture.md) for ingestion flow, logging strategy, scaling, and failure handling.
+
 ---
 
-## 📄 License
+## Schema tradeoffs
+
+| Decision | Rationale |
+|----------|-----------|
+| Separate `messages` and `inference_logs` | Chat OLTP vs analytics queries; different indexes |
+| Raw + `content_redacted` | Model needs full text; logs/dashboards use redacted copies |
+| Redis Streams vs Kafka | Simpler ops for take-home scale; consumer groups still give durability |
+| SSE vs WebSocket | One-way token stream matches LLM APIs; less complexity |
+| Regex PII vs Presidio | No extra service; fast; documented edge cases |
+| Placeholder assistant row before stream | Ensures `messageId` exists when ingestion runs |
+
+---
+
+## What we would improve with more time
+
+1. Kubernetes Helm chart and health probes  
+2. JWT auth and per-tenant API keys  
+3. ML PII (Presidio) and show redacted-by-default in production UI  
+4. OpenTelemetry traces across SDK → Redis → worker  
+5. Automated integration/E2E tests in CI  
+6. WebSocket dashboard live updates  
+7. Circuit breakers per provider  
+
+---
+
+## Bonus checklist (assignment)
+
+| Item | Status |
+|------|--------|
+| Multi-provider (Gemini, OpenAI, Anthropic) | Done |
+| Streaming SSE | Done |
+| Latency / throughput / errors dashboards | Done |
+| Docker Compose one command | Done |
+| Event architecture (Redis Streams) | Done |
+| PII redaction | Done (regex; see tests) |
+| Self-hosted Kubernetes | Not implemented |
+| Cancel / list / resume conversations | Done |
+
+---
+
+## License
 
 MIT

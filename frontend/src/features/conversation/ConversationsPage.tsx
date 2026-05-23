@@ -23,7 +23,7 @@ import {
   useDeleteConversationMutation,
   useGetConversationQuery,
 } from '../chat/chatApi';
-import { setConversationId, setMessages, setProvider } from '../chat/chatSlice';
+import { setConversationId, setMessages, setProvider, setModel } from '../chat/chatSlice';
 import { theme as t } from '../../theme/theme';
 import { cn } from '../../theme/cn';
 
@@ -32,7 +32,7 @@ export default function ConversationsPage() {
   const dispatch = useDispatch();
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<'chat' | 'json'>('chat');
+  const [inspectorTab, setInspectorTab] = useState<'chat' | 'redacted' | 'json'>('chat');
   const [resumeTargetId, setResumeTargetId] = useState<string | null>(null);
 
   const { data, isLoading } = useListConversationsQuery({ status: statusFilter });
@@ -58,6 +58,7 @@ export default function ConversationsPage() {
     if (resumeTargetId && selectedConversation && selectedConversation.id === resumeTargetId) {
       dispatch(setConversationId(resumeTargetId));
       dispatch(setProvider(selectedConversation.provider));
+      dispatch(setModel(selectedConversation.model));
       dispatch(
         setMessages(
           selectedConversation.messages.map((m) => ({
@@ -73,13 +74,15 @@ export default function ConversationsPage() {
     }
   }, [resumeTargetId, selectedConversation, dispatch, navigate]);
 
-  const handleResume = async (id: string) => {
+  const handleOpenInChat = async (id: string, status: string) => {
     try {
-      await resumeConversation(id).unwrap();
+      if (status === 'cancelled') {
+        await resumeConversation(id).unwrap();
+      }
       setResumeTargetId(id);
       setSelectedId(id);
     } catch (err) {
-      console.error('Failed to resume conversation', err);
+      console.error('Failed to open conversation in chat', err);
     }
   };
 
@@ -240,23 +243,23 @@ export default function ConversationsPage() {
                   <div className="flex items-center gap-1.5">
                     {selectedConversation.status === 'active' && (
                       <button
+                        type="button"
                         onClick={() => cancelConversation(selectedConversation.id)}
                         className="p-2 rounded-lg bg-space-850 hover:bg-space-800 text-slate-400 hover:text-rose-400 border border-white/[0.05] transition-all cursor-pointer"
-                        title="Cancel Ingestion"
+                        title="Cancel conversation"
                       >
                         <XCircle size={14} />
                       </button>
                     )}
-                    {(selectedConversation.status === 'cancelled' || selectedConversation.status === 'active') && (
-                      <button
-                        onClick={() => handleResume(selectedConversation.id)}
-                        className={t.button.primaryCompact}
-                        title="Resume In Session"
-                      >
-                        <Play size={12} className="fill-current" />
-                        <span>Resume</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenInChat(selectedConversation.id, selectedConversation.status)}
+                      className={t.button.primaryCompact}
+                      title={selectedConversation.status === 'cancelled' ? 'Resume in Chat' : 'Open in Chat'}
+                    >
+                      <Play size={12} className="fill-current" />
+                      <span>{selectedConversation.status === 'cancelled' ? 'Resume' : 'Open'}</span>
+                    </button>
                     <button
                       onClick={() => {
                         deleteConversation(selectedConversation.id);
@@ -284,6 +287,19 @@ export default function ConversationsPage() {
                     <span>Messages</span>
                   </button>
                   <button
+                    type="button"
+                    onClick={() => setInspectorTab('redacted')}
+                    className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
+                      inspectorTab === 'redacted'
+                        ? 'border-accent-500 text-accent-400'
+                        : 'border-transparent text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    <Database size={13} />
+                    <span>PII Redacted</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setInspectorTab('json')}
                     className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
                       inspectorTab === 'json'
@@ -331,6 +347,14 @@ export default function ConversationsPage() {
                                 {!isUser && metrics && (
                                   <>
                                     <span className="text-slate-600 font-mono">•</span>
+                                    <span className={cn(
+                                      'font-mono uppercase',
+                                      metrics.requestStatus === 'success' && 'text-emerald-400',
+                                      metrics.requestStatus === 'cancelled' && 'text-amber-400',
+                                      metrics.requestStatus === 'error' && 'text-rose-400',
+                                    )}>
+                                      {metrics.requestStatus}
+                                    </span>
                                     {metrics.latencyMs && (
                                       <span className="text-accent-400 font-mono">
                                         {(metrics.latencyMs / 1000).toFixed(2)}s Latency
@@ -345,9 +369,15 @@ export default function ConversationsPage() {
                                 )}
                               </div>
 
-                              {/* Render Content Box */}
-                              <div className="p-4 rounded-xl border border-white/[0.05] bg-space-900/60 text-xs leading-relaxed text-slate-300 whitespace-pre-wrap select-text">
-                                {m.content}
+                              <div className="space-y-2">
+                                <div className="p-4 rounded-xl border border-white/[0.05] bg-space-900/60 text-xs leading-relaxed text-slate-300 whitespace-pre-wrap select-text">
+                                  {m.content}
+                                </div>
+                                {m.isCancelled && (
+                                  <span className="inline-flex items-center rounded border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-400">
+                                    Stream cancelled
+                                  </span>
+                                )}
                               </div>
 
                               {/* Nested Detailed Telemetry Panel */}
@@ -382,11 +412,47 @@ export default function ConversationsPage() {
                         );
                       })}
                     </div>
+                  ) : inspectorTab === 'redacted' ? (
+                    <div className="space-y-6">
+                      <p className="text-xs text-slate-500">
+                        Redacted storage from <span className="font-mono text-accent-400">content_redacted</span> and
+                        inference previews. Raw text stays in Messages.
+                      </p>
+                      {selectedConversation.messages.map((m) => (
+                        <div key={m.id} className="rounded-xl border border-white/[0.05] bg-space-900/60 p-4 space-y-3">
+                          <div className="flex items-center gap-2 text-[10px] font-semibold uppercase text-slate-400">
+                            <span>{m.role}</span>
+                            <span className="text-slate-600">seq {m.sequenceNumber}</span>
+                          </div>
+                          <div>
+                            <p className="mb-1 text-[10px] font-mono text-slate-500">contentRedacted</p>
+                            <p className="text-xs text-emerald-300/90 whitespace-pre-wrap font-mono">
+                              {m.contentRedacted || '(empty)'}
+                            </p>
+                          </div>
+                          {m.inferenceLog && (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <div>
+                                <p className="mb-1 text-[10px] font-mono text-slate-500">requestPreview</p>
+                                <p className="text-xs text-slate-300 whitespace-pre-wrap font-mono">
+                                  {m.inferenceLog.requestPreview || '—'}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="mb-1 text-[10px] font-mono text-slate-500">responsePreview</p>
+                                <p className="text-xs text-slate-300 whitespace-pre-wrap font-mono">
+                                  {m.inferenceLog.responsePreview || '—'}
+                                </p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   ) : (
-                    // Render formatted JSON trace
                     <div className="rounded-xl border border-white/[0.05] bg-space-900/60 p-4 overflow-x-auto relative">
                       <div className="absolute top-3 right-3 text-[10px] text-slate-600 font-mono flex items-center gap-1.5 bg-space-950 px-2 py-0.5 rounded border border-white/[0.05] select-none">
-                        <Terminal size={10} /> raw-json
+                        <Terminal size={10} /> observability-json
                       </div>
                       <pre className="text-[11px] font-mono text-accent-400 leading-relaxed select-text">
                         {JSON.stringify(selectedConversation, null, 2)}

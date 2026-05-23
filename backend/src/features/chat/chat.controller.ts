@@ -11,38 +11,34 @@ export class ChatController {
    * Streams the LLM response via SSE
    */
   sendMessage = async (req: Request, res: Response): Promise<void> => {
-    try {
-      // Validate input
-      const input = SendMessageDTO.parse(req.body);
+    let conversationId = '';
+    let assistantMessageId = '';
+    let nextSeq = 0;
 
-      // Set up SSE
+    try {
+      const input = SendMessageDTO.parse(req.body);
       const sse = new SSEStream(res);
 
-      // Get streaming response from the chat service
-      const {
-        conversationId,
-        assistantMessageId,
-        nextSeq,
-        stream,
-        abort,
-      } = await this.chatService.sendMessage(input);
+      const result = await this.chatService.sendMessage(input);
+      conversationId = result.conversationId;
+      assistantMessageId = result.assistantMessageId;
+      nextSeq = result.nextSeq;
+      const { stream, abort } = result;
 
-      // Send metadata first
       sse.sendMeta({ conversationId, messageId: assistantMessageId });
 
-      // Handle client disconnect → cancel the stream
       req.on('close', () => {
         abort();
       });
 
-      // Stream tokens to client
       let fullContent = '';
       let cancelled = false;
 
       try {
         for await (const chunk of stream) {
-          if (sse.isClosed) {
+          if (sse.isClosed || req.aborted) {
             cancelled = true;
+            abort();
             break;
           }
           if (chunk.content) {
@@ -50,35 +46,34 @@ export class ChatController {
             sse.sendToken(chunk.content);
           }
         }
-      } catch (error: any) {
-        sse.sendError(error.message || 'Streaming error');
-        // Save partial response as cancelled
-        if (fullContent) {
-          await this.chatService.saveAssistantMessage(
-            conversationId,
-            assistantMessageId,
-            fullContent,
-            nextSeq,
-            true
-          );
-        }
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : 'Streaming error';
+        sse.sendError(message);
+        await this.chatService.saveAssistantMessage(
+          conversationId,
+          assistantMessageId,
+          fullContent || `⚠️ ${message}`,
+          nextSeq,
+          false,
+        );
         return;
       }
 
-      // Save the assistant message
       await this.chatService.saveAssistantMessage(
         conversationId,
         assistantMessageId,
         fullContent,
         nextSeq,
-        cancelled
+        cancelled,
       );
 
-      // Signal done
-      sse.sendDone();
-    } catch (error: any) {
+      if (!sse.isClosed) {
+        sse.sendDone();
+      }
+    } catch (error: unknown) {
       if (!res.headersSent) {
-        res.status(400).json({ success: false, error: error.message });
+        const message = error instanceof Error ? error.message : 'Request failed';
+        res.status(400).json({ success: false, error: message });
       }
     }
   };

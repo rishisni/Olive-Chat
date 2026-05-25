@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ollive — Architecture & End-to-End Flow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #030014; --surface: #07070b; --card: #0c0c12;
+      --border: rgba(255,255,255,0.08); --text: #e2e8f0; --muted: #94a3b8;
+      --accent: #a78bfa; --accent-dim: rgba(139,92,246,0.15);
+      --fuchsia: #e879f9; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185;
+      --mono: "JetBrains Mono", ui-monospace, monospace;
+      --sans: "Inter", system-ui, sans-serif;
+      --display: "Plus Jakarta Sans", "Inter", sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--sans); background: var(--bg); color: var(--text); line-height: 1.65; font-size: 15px; }
+    .glow { position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background: radial-gradient(ellipse 60% 40% at 20% 10%, rgba(139,92,246,0.12), transparent 60%),
+                  radial-gradient(ellipse 50% 35% at 85% 80%, rgba(232,121,249,0.08), transparent 55%); }
+    .wrap { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+    header { margin-bottom: 3rem; padding-bottom: 2rem; border-bottom: 1px solid var(--border); }
+    header h1 { font-family: var(--display); font-size: clamp(2rem, 5vw, 2.75rem); font-weight: 800;
+      letter-spacing: -0.03em; background: linear-gradient(135deg, #fff, var(--accent) 55%, var(--fuchsia));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+    header p { margin-top: 0.75rem; color: var(--muted); max-width: 720px; font-size: 1.05rem; }
+    .badge-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.25rem; }
+    .badge { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+      padding: 0.35rem 0.65rem; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--accent); }
+    section { margin-bottom: 3rem; }
+    h2 { font-family: var(--display); font-size: 1.35rem; font-weight: 700; margin-bottom: 1rem; color: #fff;
+      display: flex; align-items: center; gap: 0.6rem; }
+    h2::before { content: ""; width: 4px; height: 1.1em; border-radius: 2px;
+      background: linear-gradient(to bottom, var(--accent), var(--fuchsia)); }
+    h3 { font-size: 0.95rem; font-weight: 600; color: #fff; margin: 1.5rem 0 0.75rem; }
+    p { color: var(--muted); margin-bottom: 0.75rem; }
+    p strong { color: var(--text); font-weight: 600; }
+    .card { background: rgba(12,12,18,0.7); border: 1px solid var(--border); border-radius: 1rem;
+      padding: 1.25rem 1.5rem; backdrop-filter: blur(12px); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+    .stack-item { padding: 1rem; border-radius: 0.75rem; border: 1px solid var(--border); background: var(--surface); }
+    .stack-item .label { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 0.35rem; }
+    .stack-item .value { font-weight: 600; color: #fff; font-size: 0.95rem; }
+    .stack-item .detail { font-size: 0.8rem; color: var(--muted); margin-top: 0.35rem; }
+    .flow { display: flex; flex-direction: column; gap: 0; overflow-x: auto; padding: 0.5rem 0; }
+    .flow-row { display: flex; align-items: stretch; min-width: min(100%, 900px); }
+    .flow-node { flex: 1; min-width: 110px; padding: 1rem; border: 1px solid var(--border); background: var(--card); text-align: center; }
+    .flow-node:first-child { border-radius: 0.75rem 0 0 0.75rem; }
+    .flow-node:last-child { border-radius: 0 0.75rem 0.75rem 0; }
+    .flow-node .icon { font-size: 1.5rem; margin-bottom: 0.35rem; }
+    .flow-node .title { font-size: 0.8rem; font-weight: 700; color: #fff; }
+    .flow-node .sub { font-size: 0.68rem; color: var(--muted); margin-top: 0.25rem; font-family: var(--mono); }
+    .flow-node.accent { border-color: rgba(139,92,246,0.4); background: var(--accent-dim); }
+    .flow-node.emerald { border-color: rgba(52,211,153,0.35); background: rgba(52,211,153,0.08); }
+    .flow-node.amber { border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); }
+    .flow-arrow { display: flex; align-items: center; justify-content: center; width: 2rem; flex-shrink: 0;
+      color: var(--accent); font-size: 1.25rem; background: var(--surface); }
+    .flow-vertical { text-align: center; padding: 0.5rem 0; color: var(--accent); font-size: 0.9rem; }
+    .flow-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.5rem; }
+    @media (max-width: 768px) {
+      .flow-row { flex-direction: column; min-width: 100%; }
+      .flow-node:first-child, .flow-node:last-child { border-radius: 0.75rem; }
+      .flow-arrow { transform: rotate(90deg); width: 100%; height: 1.5rem; }
+      .flow-split { grid-template-columns: 1fr; }
+    }
+    .steps { counter-reset: step; list-style: none; }
+    .steps li { counter-increment: step; position: relative; padding-left: 2.75rem; margin-bottom: 1rem; color: var(--muted); }
+    .steps li::before { content: counter(step); position: absolute; left: 0; top: 0.1rem; width: 1.75rem; height: 1.75rem;
+      border-radius: 0.5rem; background: var(--accent-dim); border: 1px solid rgba(139,92,246,0.35);
+      color: var(--accent); font-size: 0.75rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .steps li strong { color: var(--text); }
+    code { font-family: var(--mono); font-size: 0.82em; background: rgba(0,0,0,0.35);
+      padding: 0.15em 0.45em; border-radius: 0.35rem; color: var(--accent); }
+    pre { font-family: var(--mono); font-size: 0.78rem; line-height: 1.55; background: #020204;
+      border: 1px solid var(--border); border-radius: 0.75rem; padding: 1.25rem; overflow-x: auto; color: #cbd5e1; margin: 1rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin: 1rem 0; }
+    th, td { text-align: left; padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+    td { color: var(--muted); }
+    td:first-child { color: var(--text); font-family: var(--mono); font-size: 0.8rem; }
+    .status-done { color: var(--emerald); font-weight: 600; }
+    .status-no { color: var(--rose); font-weight: 600; }
+    .pill { display: inline-block; font-size: 0.65rem; font-weight: 700; text-transform: uppercase;
+      padding: 0.2rem 0.5rem; border-radius: 0.35rem; letter-spacing: 0.04em; }
+    .pill-success { background: rgba(52,211,153,0.15); color: var(--emerald); border: 1px solid rgba(52,211,153,0.25); }
+    .pill-cancel { background: rgba(251,191,36,0.15); color: var(--amber); border: 1px solid rgba(251,191,36,0.25); }
+    .pill-error { background: rgba(251,113,133,0.15); color: var(--rose); border: 1px solid rgba(251,113,133,0.25); }
+    .schema-box { border: 1px solid var(--border); border-radius: 0.75rem; overflow: hidden; }
+    .schema-box .head { background: var(--surface); padding: 0.65rem 1rem; font-weight: 700; font-size: 0.85rem;
+      color: var(--accent); font-family: var(--mono); border-bottom: 1px solid var(--border); }
+    .schema-box ul { list-style: none; padding: 0.75rem 1rem; font-size: 0.82rem; color: var(--muted); }
+    .schema-box li { padding: 0.25rem 0; }
+    .schema-box li span { color: var(--fuchsia); font-family: var(--mono); font-size: 0.78rem; }
+    .toc { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 2rem; }
+    .toc a { font-size: 0.8rem; padding: 0.4rem 0.75rem; border-radius: 0.5rem;
+      border: 1px solid var(--border); background: var(--card); color: var(--accent); text-decoration: none; }
+    .toc a:hover { background: var(--accent-dim); }
+    .file-tree { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); line-height: 1.8; }
+    footer { margin-top: 4rem; padding-top: 2rem; border-top: 1px solid var(--border);
+      text-align: center; color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <div class="glow"></div>
+  <div class="wrap">
+
+    <header>
+      <h1>🫒 Ollive Architecture</h1>
+      <p>
+        Complete end-to-end reference: chat UI → Express API → Ollive SDK → LLM providers,
+        parallel Redis ingestion → PostgreSQL, and observability dashboards.
+        All paths below match the code in this repository.
+      </p>
+      <div class="badge-row">
+        <span class="badge">React 18 + Vite</span>
+        <span class="badge">Express + TypeScript</span>
+        <span class="badge">Redis 7 Streams</span>
+        <span class="badge">PostgreSQL 16</span>
+        <span class="badge">Prisma</span>
+        <span class="badge">SSE Streaming</span>
+        <span class="badge">Docker Compose</span>
+      </div>
+    </header>
+
+    <nav class="toc">
+      <a href="#overview">Overview</a>
+      <a href="#stack">Tech stack</a>
+      <a href="#structure">Repo structure</a>
+      <a href="#e2e">End-to-end flow</a>
+      <a href="#chat">Chat path</a>
+      <a href="#ingestion">Ingestion</a>
+      <a href="#schema">Database</a>
+      <a href="#lifecycle">Conversation lifecycle</a>
+      <a href="#frontend">Frontend</a>
+      <a href="#api">API</a>
+      <a href="#pii">PII</a>
+      <a href="#failures">Failures</a>
+      <a href="#docker">Docker</a>
+      <a href="#bonus">Bonus checklist</a>
+    </nav>
+
+    <!-- OVERVIEW -->
+    <section id="overview">
+      <h2>System overview</h2>
+      <div class="card">
+        <p><strong>Ollive</strong> is an LLM observability platform built as a take-home assignment. It includes:</p>
+        <ul style="margin:0.75rem 0 0 1.25rem;color:var(--muted)">
+          <li>A <strong>chatbot</strong> with multi-turn context (20 messages), streaming, and multi-provider support</li>
+          <li>An in-process <strong>Ollive SDK</strong> that wraps every LLM call and captures inference metadata</li>
+          <li>An <strong>event-driven ingestion pipeline</strong> (Redis Streams → worker → PostgreSQL)</li>
+          <li><strong>Dashboards</strong> for latency, throughput, and errors</li>
+          <li><strong>PII redaction</strong> on stored copies and log previews</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- TECH STACK -->
+    <section id="stack">
+      <h2>Tech stack</h2>
+      <div class="grid-3">
+        <div class="stack-item">
+          <div class="label">Frontend</div>
+          <div class="value">React 18 + Vite 8</div>
+          <div class="detail">Redux Toolkit, RTK Query, Tailwind CSS v4, Recharts, Lucide icons</div>
+        </div>
+        <div class="stack-item">
+          <div class="label">Backend</div>
+          <div class="value">Node.js + Express 4</div>
+          <div class="detail">TypeScript, Zod DTOs, constructor-based DI, SSE streaming</div>
+        </div>
+        <div class="stack-item">
+          <div class="label">Database</div>
+          <div class="value">PostgreSQL 16</div>
+          <div class="detail">Prisma ORM, UUID keys, JSONB rawMetadata, indexed analytics columns</div>
+        </div>
+        <div class="stack-item">
+          <div class="label">Event bus</div>
+          <div class="value">Redis 7 Streams</div>
+          <div class="detail">Stream <code>ollive:inference_logs</code>, group <code>ollive-ingestion</code></div>
+        </div>
+        <div class="stack-item">
+          <div class="label">LLM providers</div>
+          <div class="value">Gemini · OpenAI · Anthropic</div>
+          <div class="detail">Enabled when API key is set in <code>.env</code>; ProviderFactory pattern</div>
+        </div>
+        <div class="stack-item">
+          <div class="label">Deploy</div>
+          <div class="value">Docker Compose</div>
+          <div class="detail">postgres, redis, backend (:4000), frontend (:5173)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- REPO STRUCTURE -->
+    <section id="structure">
+      <h2>Repository structure</h2>
+      <pre class="file-tree">Olive/
+├── backend/src/
+│   ├── sdk/                    # Ollive SDK
+│   │   ├── ollive-client.ts    # Wraps streams, emits logs
+│   │   ├── providers/          # gemini, openai, anthropic
+│   │   ├── logger/redis-logger.ts
+│   │   └── dto/inference-log.dto.ts
+│   ├── features/
+│   │   ├── chat/               # POST /api/chat/message (SSE)
+│   │   ├── conversation/       # CRUD, cancel, resume
+│   │   ├── ingestion/          # Worker + REST fallback
+│   │   └── dashboard/          # Stats, latency, throughput, errors
+│   └── common/utils/pii-redactor.ts
+├── frontend/src/features/
+│   ├── chat/                   # ChatPage, Redux slice
+│   ├── conversation/           # History inspector
+│   └── dashboard/              # Metrics charts
+├── prisma/schema.prisma
+├── docker-compose.yml
+└── docs/architecture.html      # ← this file</pre>
+    </section>
+
+    <!-- END TO END FLOW -->
+    <section id="e2e">
+      <h2>End-to-end flow</h2>
+      <p>When a user sends a chat message:</p>
+
+      <div class="flow">
+        <div class="flow-row">
+          <div class="flow-node accent">
+            <div class="icon">🖥️</div>
+            <div class="title">React UI</div>
+            <div class="sub">ChatPage</div>
+          </div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-node">
+            <div class="icon">⚡</div>
+            <div class="title">Express</div>
+            <div class="sub">POST /api/chat/message</div>
+          </div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-node accent">
+            <div class="icon">📦</div>
+            <div class="title">Ollive SDK</div>
+            <div class="sub">OlliveClient.chatStream()</div>
+          </div>
+          <div class="flow-arrow">→</div>
+          <div class="flow-node">
+            <div class="icon">🤖</div>
+            <div class="title">LLM API</div>
+            <div class="sub">Gemini / OpenAI / Anthropic</div>
+          </div>
+        </div>
+
+        <div class="flow-vertical">↓ SSE tokens to browser &nbsp;·&nbsp; parallel paths below ↓</div>
+
+        <div class="flow-split">
+          <div class="flow-row">
+            <div class="flow-node">
+              <div class="icon">💬</div>
+              <div class="title">ChatService</div>
+              <div class="sub">messages + conversations</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node emerald">
+              <div class="icon">🐘</div>
+              <div class="title">PostgreSQL</div>
+              <div class="sub">OLTP chat data</div>
+            </div>
+          </div>
+          <div class="flow-row">
+            <div class="flow-node amber">
+              <div class="icon">📮</div>
+              <div class="title">Redis Stream</div>
+              <div class="sub">XADD inference_logs</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node">
+              <div class="icon">⚙️</div>
+              <div class="title">IngestionWorker</div>
+              <div class="sub">validate + PII + upsert</div>
+            </div>
+            <div class="flow-arrow">→</div>
+            <div class="flow-node emerald">
+              <div class="icon">📊</div>
+              <div class="title">inference_logs</div>
+              <div class="sub">dashboard OLAP</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1.25rem">
+        <p><strong>Key design choice:</strong> Chat writes go directly to PostgreSQL (synchronous). Inference logs go through Redis (async) so logging never blocks the token stream.</p>
+      </div>
+    </section>
+
+    <!-- CHAT PATH -->
+    <section id="chat">
+      <h2>Chat request path</h2>
+      <div class="card">
+        <ol class="steps">
+          <li>User sends message from <strong>ChatPage</strong> → <code>POST /api/chat/message</code></li>
+          <li><strong>ChatController</strong> opens SSE stream, calls <strong>ChatService.sendMessage</strong></li>
+          <li>Create/load <strong>conversation</strong>; save <strong>user message</strong> with <code>content_redacted</code></li>
+          <li>Load last <strong>20 non-empty messages</strong> as LLM context</li>
+          <li>Create empty <strong>assistant placeholder</strong> row (links inference log via messageId)</li>
+          <li><strong>OlliveClient.chatStream()</strong> → provider streaming API</li>
+          <li>SSE events: <code>meta</code> → <code>token</code> ×N → <code>done</code></li>
+          <li>Update assistant row; set conversation <code>completed</code> (or stay <code>active</code> if stopped)</li>
+          <li>SDK <code>finally</code> → <code>XADD</code> to Redis (fire-and-forget)</li>
+        </ol>
+      </div>
+
+      <h3>SSE event format</h3>
+      <pre>data: {"type":"meta","conversationId":"...","messageId":"..."}
+data: {"type":"token","content":"Hello"}
+data: {"type":"token","content":" world"}
+data: {"type":"done"}
+data: {"type":"error","error":"Invalid API key"}   // on failure</pre>
+
+      <h3>Inference metadata captured by SDK</h3>
+      <table>
+        <thead><tr><th>Field</th><th>Source</th></tr></thead>
+        <tbody>
+          <tr><td>provider, model</td><td>Request + provider default</td></tr>
+          <tr><td>conversationId, messageId</td><td>ChatService UUIDs</td></tr>
+          <tr><td>latencyMs, timeToFirstTokenMs</td><td>Measured in SDK wrapper</td></tr>
+          <tr><td>promptTokens, completionTokens, totalTokens</td><td>Provider usage object</td></tr>
+          <tr><td>tokensPerSecond</td><td>completionTokens / (latencyMs / 1000)</td></tr>
+          <tr><td>requestStatus</td><td><span class="pill pill-success">success</span> <span class="pill pill-cancel">cancelled</span> <span class="pill pill-error">error</span></td></tr>
+          <tr><td>requestPreview, responsePreview</td><td>First 200 chars → PII-redacted at ingestion</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- INGESTION -->
+    <section id="ingestion">
+      <h2>Ingestion pipeline</h2>
+      <pre>OlliveClient.chatStream() finally block
+    │
+    ├─► RedisLogger.emit() ──► XADD ollive:inference_logs  (&lt;1ms, non-blocking)
+    │
+    └─► (fallback) POST /api/ingest/logs if Redis unavailable
+
+IngestionWorker (same Node process, background loop)
+    │
+    ├─► XREADGROUP from ollive-ingestion consumer group
+    ├─► InferenceLogDTO.parse()  (Zod)
+    ├─► PIIRedactor on requestPreview / responsePreview
+    ├─► prisma.inferenceLog.upsert()  (idempotent by log UUID)
+    └─► XACK</pre>
+    </section>
+
+    <!-- DATABASE -->
+    <section id="schema">
+      <h2>Database schema</h2>
+      <div class="grid-2">
+        <div class="schema-box">
+          <div class="head">conversations</div>
+          <ul>
+            <li><span>id</span> UUID PK</li>
+            <li><span>title</span> Truncated first user message</li>
+            <li><span>status</span> active | cancelled | completed</li>
+            <li><span>provider, model</span> LLM config for session</li>
+            <li><span>created_at, updated_at</span></li>
+          </ul>
+        </div>
+        <div class="schema-box">
+          <div class="head">messages</div>
+          <ul>
+            <li><span>id</span> UUID PK</li>
+            <li><span>conversation_id</span> FK</li>
+            <li><span>role</span> user | assistant | system</li>
+            <li><span>content</span> Raw text (chat context)</li>
+            <li><span>content_redacted</span> PII-stripped copy</li>
+            <li><span>is_cancelled</span> true if stream was stopped</li>
+            <li><span>sequence_number</span> Ordering</li>
+          </ul>
+        </div>
+        <div class="schema-box">
+          <div class="head">inference_logs</div>
+          <ul>
+            <li><span>id</span> UUID PK (from SDK)</li>
+            <li><span>conversation_id, message_id</span> FK links</li>
+            <li><span>request_status</span> success | error | cancelled</li>
+            <li><span>latency_ms, tokens_per_second</span> Metrics</li>
+            <li><span>prompt_tokens, completion_tokens</span> Usage</li>
+            <li><span>request_preview, response_preview</span> Redacted snippets</li>
+            <li><span>raw_metadata</span> JSONB extras</li>
+          </ul>
+        </div>
+        <div class="schema-box">
+          <div class="head">Design tradeoffs</div>
+          <ul>
+            <li>Separate messages vs inference_logs → different query patterns</li>
+            <li>Raw + redacted columns → model needs full text; logs stay safe</li>
+            <li>Redis Streams vs Kafka → simpler ops at this scale</li>
+            <li>Placeholder assistant row → messageId exists before log ingestion</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIFECYCLE -->
+    <section id="lifecycle">
+      <h2>Conversation lifecycle</h2>
+      <table>
+        <thead><tr><th>User action</th><th>Where</th><th>API / mechanism</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td>Send message</td><td>Chat</td><td>POST /api/chat/message</td><td>New or continued conversation</td></tr>
+          <tr><td>Stop streaming</td><td>Chat</td><td>AbortController on fetch</td><td>Partial reply; log status cancelled; conv stays active</td></tr>
+          <tr><td>Successful reply</td><td>Backend</td><td>saveAssistantMessage</td><td>conv status → completed</td></tr>
+          <tr><td>Cancel session</td><td>History</td><td>POST .../cancel</td><td>conv status → cancelled; blocks new messages</td></tr>
+          <tr><td>Resume session</td><td>History</td><td>POST .../resume + load Redux</td><td>conv → active; navigate to /chat</td></tr>
+          <tr><td>Open in chat</td><td>History</td><td>Load messages into Redux</td><td>Continue active/completed chat</td></tr>
+          <tr><td>Delete</td><td>History</td><td>DELETE .../id</td><td>Cascade delete messages + logs</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- FRONTEND -->
+    <section id="frontend">
+      <h2>Frontend routes</h2>
+      <table>
+        <thead><tr><th>Route</th><th>Page</th><th>Features</th></tr></thead>
+        <tbody>
+          <tr><td>/chat</td><td>ChatPage</td><td>Streaming chat, model selector, New Chat, Stop, live tok/s</td></tr>
+          <tr><td>/conversations</td><td>ConversationsPage</td><td>List, filter by status, Messages / PII Redacted / JSON tabs, cancel, resume, open</td></tr>
+          <tr><td>/dashboard</td><td>DashboardPage</td><td>Stat cards, latency chart, throughput chart, error breakdown (Recharts)</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- API -->
+    <section id="api">
+      <h2>API endpoints</h2>
+      <table>
+        <thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td>POST</td><td>/api/chat/message</td><td>SSE stream; body: message, provider, model?, conversationId?</td></tr>
+          <tr><td>GET</td><td>/api/conversations</td><td>List with status filter + pagination</td></tr>
+          <tr><td>GET</td><td>/api/conversations/:id</td><td>Detail with contentRedacted + inference previews</td></tr>
+          <tr><td>POST</td><td>/api/conversations/:id/cancel</td><td>Mark conversation cancelled</td></tr>
+          <tr><td>POST</td><td>/api/conversations/:id/resume</td><td>Mark conversation active</td></tr>
+          <tr><td>DELETE</td><td>/api/conversations/:id</td><td>Delete conversation</td></tr>
+          <tr><td>POST</td><td>/api/ingest/logs</td><td>Direct log ingestion (Redis fallback)</td></tr>
+          <tr><td>GET</td><td>/api/dashboard/stats</td><td>Aggregate counts + avg latency</td></tr>
+          <tr><td>GET</td><td>/api/dashboard/latency</td><td>Latency time series</td></tr>
+          <tr><td>GET</td><td>/api/dashboard/throughput</td><td>Token throughput series</td></tr>
+          <tr><td>GET</td><td>/api/dashboard/errors</td><td>Error breakdown</td></tr>
+          <tr><td>GET</td><td>/api/config/providers</td><td>Available providers + model lists</td></tr>
+          <tr><td>GET</td><td>/api/health</td><td>Health check</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- PII -->
+    <section id="pii">
+      <h2>PII redaction</h2>
+      <div class="card">
+        <p><strong>File:</strong> <code>backend/src/common/utils/pii-redactor.ts</code></p>
+        <p><strong>When:</strong> Every message save (<code>content_redacted</code>) and inference previews at ingestion.</p>
+        <p><strong>Patterns:</strong> Email, US phones (incl. <code>+1-555-0199</code>), international phones, SSN, credit card, IPv4.</p>
+        <p><strong>UI:</strong> History → <em>PII Redacted</em> tab shows stored redacted fields. Messages tab shows raw content for debugging.</p>
+        <p><strong>Tests:</strong> <code>cd backend && npm test</code></p>
+      </div>
+    </section>
+
+    <!-- FAILURES -->
+    <section id="failures">
+      <h2>Failure handling</h2>
+      <table>
+        <thead><tr><th>Scenario</th><th>Behavior</th></tr></thead>
+        <tbody>
+          <tr><td>Invalid API key</td><td>Provider throws → SSE error → SDK logs requestStatus: error with errorMessage</td></tr>
+          <tr><td>Redis down</td><td>Chat continues; logs lost unless REST ingest used</td></tr>
+          <tr><td>Worker crash</td><td>Unacked Redis messages retried on restart</td></tr>
+          <tr><td>Postgres write fail</td><td>Worker skips ACK → retry</td></tr>
+          <tr><td>Cancelled conversation</td><td>New messages rejected until resume</td></tr>
+          <tr><td>Client disconnect / Stop</td><td>Stream aborted; partial save; log status cancelled</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- DOCKER -->
+    <section id="docker">
+      <h2>Docker Compose</h2>
+      <pre>cp .env.example .env    # add at least one LLM API key
+docker compose up --build
+
+# Services
+postgres   → localhost:5432  (ollive / ollive_secret / ollive_db)
+redis      → localhost:6379
+backend    → localhost:4000
+frontend   → localhost:5173</pre>
+    </section>
+
+    <!-- BONUS -->
+    <section id="bonus">
+      <h2>Assignment bonus checklist</h2>
+      <table>
+        <thead><tr><th>Requirement</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td>Multi-provider (Gemini, OpenAI, Anthropic)</td><td class="status-done">Done</td></tr>
+          <tr><td>Streaming responses (SSE)</td><td class="status-done">Done</td></tr>
+          <tr><td>Latency + throughput + errors dashboards</td><td class="status-done">Done</td></tr>
+          <tr><td>Docker Compose one-command setup</td><td class="status-done">Done</td></tr>
+          <tr><td>Event-based architecture (Redis Streams)</td><td class="status-done">Done</td></tr>
+          <tr><td>PII redaction</td><td class="status-done">Done</td></tr>
+          <tr><td>Cancel / list / resume conversations</td><td class="status-done">Done</td></tr>
+          <tr><td>Self-hosted Kubernetes</td><td class="status-no">Not implemented</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      Ollive · MIT License · <a href="architecture.md">architecture.md</a> · <a href="../README.md">README</a>
+    </footer>
+  </div>
+</body>
+</html>

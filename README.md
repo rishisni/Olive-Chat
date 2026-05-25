@@ -143,6 +143,8 @@ PostgreSQL (messages, conversations)          IngestionWorker → IngestionServi
 
 See [docs/architecture.md](docs/architecture.md) for ingestion flow, logging strategy, scaling, and failure handling.
 
+**Visual architecture (HTML):** open [docs/architecture.html](docs/architecture.html) in a browser for the full end-to-end flow, tech stack, schema, and API reference.
+
 ---
 
 ## Schema tradeoffs
